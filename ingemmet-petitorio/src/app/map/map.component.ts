@@ -1,15 +1,16 @@
 import { Component, OnInit } from '@angular/core';
 
-import Extent from '@arcgis/core/geometry/Extent';
 import Map from '@arcgis/core/Map';
 import MapView from '@arcgis/core/views/MapView';
+import Extent from '@arcgis/core/geometry/Extent';
+
 import FeatureLayer from '@arcgis/core/layers/FeatureLayer';
+import GraphicsLayer from '@arcgis/core/layers/GraphicsLayer';
 
 import LayerList from '@arcgis/core/widgets/LayerList';
 import Expand from '@arcgis/core/widgets/Expand';
 
 import Draw from '@arcgis/core/views/draw/Draw';
-import GraphicsLayer from '@arcgis/core/layers/GraphicsLayer';
 import Graphic from '@arcgis/core/Graphic';
 
 import Geometry from '@arcgis/core/geometry/Geometry';
@@ -21,11 +22,10 @@ import SimpleMarkerSymbol from '@arcgis/core/symbols/SimpleMarkerSymbol';
 import SimpleLineSymbol from '@arcgis/core/symbols/SimpleLineSymbol';
 import SimpleFillSymbol from '@arcgis/core/symbols/SimpleFillSymbol';
 
-import SpatialReference from '@arcgis/core/geometry/SpatialReference';
 import * as webMercatorUtils from '@arcgis/core/geometry/support/webMercatorUtils';
+import { execute as centroidExecute } from '@arcgis/core/geometry/operators/centroidOperator';
 
-import { execute as centroidExecute }
-  from '@arcgis/core/geometry/operators/centroidOperator';
+import DrawWidget from './draw-widget';
 
 @Component({
   selector: 'app-map',
@@ -36,24 +36,33 @@ import { execute as centroidExecute }
 export class MapComponent implements OnInit {
 
   view!: MapView;
-  layers: FeatureLayer[] = [];
-  drawLayer!: GraphicsLayer;
   draw!: Draw;
+
+  layers: FeatureLayer[] = [];
+
+  drawLayer!: GraphicsLayer;
+  resultLayer!: GraphicsLayer;
 
   async ngOnInit(): Promise<void> {
 
-    const CatastroMinero = new FeatureLayer({
+    // =====================================================
+    // CAPAS
+    // =====================================================
+    const catastro = new FeatureLayer({
       url: 'https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/SERV_CATASTRO_MINERO_WGS84/MapServer/0',
       outFields: ['*']
     });
 
-    const Departamento = new FeatureLayer({
+    const departamento = new FeatureLayer({
       url: 'https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/SERV_CARTOGRAFIA_DEMARCACION_WGS84/MapServer/0',
       outFields: ['*']
     });
 
-    this.layers = [CatastroMinero, Departamento];
+    this.layers = [catastro, departamento];
 
+    // =====================================================
+    // MAPA
+    // =====================================================
     const map = new Map({
       basemap: 'topo-vector',
       layers: this.layers
@@ -73,37 +82,63 @@ export class MapComponent implements OnInit {
 
     await this.view.when();
 
-    const layerList = new LayerList({ view: this.view });
+    // =====================================================
+    // UI | LayerList
+    // =====================================================
     this.view.ui.add(
-      new Expand({ view: this.view, content: layerList }),
+      new Expand({
+        view: this.view,
+        content: new LayerList({ view: this.view })
+      }),
       'top-left'
     );
 
-    // ✅ Draw setup
+    // =====================================================
+    // DRAW + CAPAS GRÁFICAS
+    // =====================================================
     this.drawLayer = new GraphicsLayer({ title: 'Dibujo' });
+    this.resultLayer = new GraphicsLayer({ title: 'Resultados' });
 
     if (!this.view.map) {
-      throw new Error('El MapView no tiene un Map asociada');
+      throw new Error('MapView.map es null');
     }
 
     this.view.map.add(this.drawLayer);
-
+    this.view.map.add(this.resultLayer);
 
     this.draw = new Draw({ view: this.view });
 
-    // 👉 aquí puedes llamar el tipo que quieras iniciar
-    this.drawPolygon();
+    // =====================================================
+    // WIDGET DRAW
+    // =====================================================
+    const drawWidget = new DrawWidget({
+      onPoint: () => this.drawPoint(),
+      onLine: () => this.drawLine(),
+      onPolygon: () => this.drawPolygon()
+    });
+
+    this.view.ui.add(
+      new Expand({
+        view: this.view,
+        content: drawWidget,
+        expanded: true
+      }),
+      'top-right'
+    );
   }
 
-  // =======================
-  // DRAW FUNCTIONS
-  // =======================
-
+  // =====================================================
+  // DRAW ACTIONS
+  // =====================================================
   drawPoint(): void {
+
     this.drawLayer.removeAll();
+    this.resultLayer.removeAll();
 
     const action = this.draw.create('point');
+
     (action as any).on('draw-complete', (e: any) => {
+
       const point = new Point({
         x: e.coordinates[0],
         y: e.coordinates[1],
@@ -117,14 +152,15 @@ export class MapComponent implements OnInit {
 
       this.afterDraw(point);
     });
-
-
   }
 
-  drawPolyline(): void {
+  drawLine(): void {
+
     this.drawLayer.removeAll();
+    this.resultLayer.removeAll();
 
     const action = this.draw.create('polyline');
+
     (action as any).on('draw-complete', (e: any) => {
 
       const line = new Polyline({
@@ -142,10 +178,13 @@ export class MapComponent implements OnInit {
   }
 
   drawPolygon(): void {
+
     this.drawLayer.removeAll();
+    this.resultLayer.removeAll();
 
     const action = this.draw.create('polygon');
-    (action as any) .on('draw-complete', (e: any) => {
+
+    (action as any).on('draw-complete', (e: any) => {
 
       const polygon = new Polygon({
         rings: [e.vertices],
@@ -164,37 +203,40 @@ export class MapComponent implements OnInit {
     });
   }
 
-  // =======================
-  // POST DRAW FLOW
-  // =======================
+  // =====================================================
+  // POST DIBUJO
+  // =====================================================
+  private async afterDraw(geometry: Geometry): Promise<void> {
 
-  async afterDraw(geometry: Geometry): Promise<void> {
+    const gWgs84 = this.toWGS84(geometry);
+    const refPoint = this.getReferencePoint(gWgs84);
 
-     const gWgs84 = this.toWGS84(geometry);
-    // const refPoint = this.getReferencePoint(gWgs84);
-    // const utm = this.getUTMZone(refPoint);
-
-    //console.log(`Zona UTM: ${utm.zone}${utm.hemisphere}`);
+    const utm = this.getUTMZone(refPoint);
+    console.log(`Zona UTM: ${utm.zone}${utm.hemisphere}`);
 
     const results = await this.intersectLayers(gWgs84);
     this.highlightResults(results);
   }
 
-  // =======================
-  // UTILIDADES EXISTENTES (LAS TUYAS)
-  // =======================
+  // =====================================================
+  // INTERSECCIÓN
+  // =====================================================
+  private async intersectLayers(geometry: Geometry): Promise<Graphic[]> {
 
-  async intersectLayers(geometry: Geometry): Promise<Graphic[]> {
-    const hits: Graphic[] = [];
+    const intersected: Graphic[] = [];
+
     for (const layer of this.layers) {
-      const q = layer.createQuery();
-      q.geometry = geometry;
-      q.spatialRelationship = 'intersects';
-      q.returnGeometry = true;
-      q.outFields = ['*'];
-      hits.push(...(await layer.queryFeatures(q)).features);
+      const query = layer.createQuery();
+      query.geometry = geometry;
+      query.spatialRelationship = 'intersects';
+      query.returnGeometry = true;
+      query.outFields = ['*'];
+
+      const response = await layer.queryFeatures(query);
+      intersected.push(...response.features);
     }
-    return hits;
+
+    return intersected;
   }
 
   private highlightResults(graphics: Graphic[]): void {
@@ -203,34 +245,52 @@ export class MapComponent implements OnInit {
         color: [255, 0, 0, 0.25],
         outline: { color: 'red', width: 1 }
       });
-      this.drawLayer.add(g);
+      this.resultLayer.add(g);
     });
   }
 
+  // =====================================================
+  // UTILIDADES GEO
+  // =====================================================
   private toWGS84(geometry: Geometry): Geometry {
+
     if (geometry.spatialReference?.wkid === 4326) return geometry;
 
-    if (webMercatorUtils.canProject(geometry, new SpatialReference({ wkid: 4326 }))) {
-      return webMercatorUtils.webMercatorToGeographic(geometry) as Geometry;
+    if (geometry instanceof Point) {
+      return webMercatorUtils.webMercatorToGeographic(geometry) as Point;
     }
-    throw new Error('No se puede reproyectar');
+    if (geometry instanceof Polyline) {
+      return webMercatorUtils.webMercatorToGeographic(geometry) as Polyline;
+    }
+    if (geometry instanceof Polygon) {
+      return webMercatorUtils.webMercatorToGeographic(geometry) as Polygon;
+    }
+
+    throw new Error('Tipo no soportado');
   }
 
-  // private getReferencePoint(geometry: Geometry): Point {
-  //   return geometry instanceof Point
-  //     ? geometry
-  //     : centroidExecute(geometry);
-  // }
+  private getReferencePoint(geometry: Geometry): Point {
 
-  // private getUTMZone(point: Point): { zone: number; hemisphere: 'N' | 'S' } {
-  //   if (point.longitude == null || point.latitude == null) {
-  //     throw new Error('Sin coordenadas WGS84');
-  //   }
-  //   return {
-  //     zone: Math.floor((point.longitude + 180) / 6) + 1,
-  //     hemisphere: point.latitude >= 0 ? 'N' : 'S'
-  //   };
-  // }
+    if (geometry instanceof Point) {
+      return geometry;
+    }
 
+    if (geometry instanceof Polyline || geometry instanceof Polygon) {
+      return centroidExecute(geometry);
+    }
 
+    throw new Error(`Tipo de geometría no soportado: ${geometry.type}`);
+  }
+
+  private getUTMZone(point: Point): { zone: number; hemisphere: 'N' | 'S' } {
+
+    if (point.longitude == null || point.latitude == null) {
+      throw new Error('Sin coordenadas WGS84');
+    }
+
+    return {
+      zone: Math.floor((point.longitude + 180) / 6) + 1,
+      hemisphere: point.latitude >= 0 ? 'N' : 'S'
+    };
+  }
 }

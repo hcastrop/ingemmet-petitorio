@@ -4,7 +4,9 @@ import Map from "@arcgis/core/Map";
 import MapView from "@arcgis/core/views/MapView";
 
 import GraphicsLayer from "@arcgis/core/layers/GraphicsLayer";
-import Sketch from "@arcgis/core/widgets/Sketch";
+
+
+import MapImageLayer from "@arcgis/core/layers/MapImageLayer";
 
 import Draw from "@arcgis/core/views/draw/Draw";
 import Graphic from "@arcgis/core/Graphic";
@@ -23,7 +25,7 @@ import SpatialReference from "@arcgis/core/geometry/SpatialReference";
 
 import FeatureLayer from "@arcgis/core/layers/FeatureLayer";
 
-
+import GroupLayer from "@arcgis/core/layers/GroupLayer";
 import ProjectParameters from "@arcgis/core/rest/support/ProjectParameters";
 
 import * as geometryService from "@arcgis/core/rest/geometryService";
@@ -31,6 +33,9 @@ import * as geometryEngine from "@arcgis/core/geometry/geometryEngine";
 
 
 import TextSymbol from "@arcgis/core/symbols/TextSymbol";
+import LayerList from "@arcgis/core/widgets/LayerList";
+
+import Extent from "@arcgis/core/geometry/Extent";
 
 
 
@@ -47,6 +52,13 @@ import TextSymbol from "@arcgis/core/symbols/TextSymbol";
 
   <!-- TABLA -->
   <div id="tablaResultados" style="width:350px; background:white; overflow:auto;">
+<div class="panel-filtros">
+  <select id="cmbDepartamento"></select>
+  <select id="cmbProvincia"></select>
+  <select id="cmbDistrito"></select>
+</div>
+
+
     <h3 style="padding:10px;">Resultados</h3>
     <table id="tabla" border="1" style="width:100%; font-size:12px;">
       <thead>
@@ -72,24 +84,72 @@ export class MapaComponent implements AfterViewInit {
     const graphicsLayer = new GraphicsLayer();
     map.add(graphicsLayer);
 
+
+
+    const extentInicial = new Extent({
+      xmin: -81.83199119546,
+      ymin: -18.824816351589998,
+      xmax: -67.96561295011001,
+      ymax: 0.204784303349982,
+      spatialReference: new SpatialReference({ wkid: 4326 })
+    });
+
+
+
     const view = new MapView({
       container: this.mapEl.nativeElement,
       map: map,
-      center: [-77.04, -12.05],
-      zoom: 10
+      extent: extentInicial // 🔥 aquí
+      // center: [-77.04, -12.05],
+      // zoom: 10
     });
 
 
-    const capaCatastro = new FeatureLayer({
-      url: "https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/SERV_CATASTRO_MINERO_WGS84/MapServer/0" // 👈 tu servicio
+    // const capaCatastro = new FeatureLayer({
+    //   url: "https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/SERV_CATASTRO_MINERO_WGS84/MapServer/0" // 👈 tu servicio
+    // });
+
+    // const capaDepartamento = new FeatureLayer({
+    //   url: "https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/SERV_CARTOGRAFIA_DEMARCACION_WGS84/MapServer/0" // 👈 tu servicio
+    // });
+
+
+    const capaCatastro = new MapImageLayer({
+      url: "https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/SERV_CATASTRO_MINERO_WGS84/MapServer",
+      title: "Catastro Minero"
     });
 
-    const capaDepartamento = new FeatureLayer({
-      url: "https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/SERV_CARTOGRAFIA_DEMARCACION_WGS84/MapServer/0" // 👈 tu servicio
+    const capaDemarcacion = new MapImageLayer({
+      url: "https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/SERV_CARTOGRAFIA_DEMARCACION_WGS84/MapServer",
+      title: "Demarcación"
     });
+
+
+    const capaUTM17 = new FeatureLayer({
+      url: "https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/WGS84_17/WEBGIS_CUADRICULAS_WGS84_17/MapServer/0",
+      title: "Zona UTM 17"
+    });
+
+    const capaUTM18 = new FeatureLayer({
+      url: "https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/WGS84_18/WEBGIS_CUADRICULAS_WGS84_18/MapServer/0",
+      title: "Zona UTM 18"
+    });
+
+    const capaUTM19 = new FeatureLayer({
+      url: "https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/WGS84_19/WEBGIS_CUADRICULAS_WGS84_19/MapServer/0",
+      title: "Zona UTM 19"
+    });
+
+    const grupoUTM = new GroupLayer({
+      title: "Cuadrículas UTM",
+      visible: true,
+      layers: [capaUTM17, capaUTM18, capaUTM19]
+    });
+
 
     map.add(capaCatastro);
-    map.add(capaDepartamento);
+    map.add(grupoUTM);
+    map.add(capaDemarcacion);
 
 
 
@@ -111,8 +171,17 @@ export class MapaComponent implements AfterViewInit {
 
     //   }
     // });
-
-
+    //Iniciar Widget LayerList
+    const layerList = new LayerList({
+      view: view
+    });
+    const expandLayerList = new Expand({
+      view: view,
+      content: layerList,
+      expanded: false,
+      expandIcon: "layers" as any // 🔥 correcto
+    });
+    view.ui.add(expandLayerList, "top-right");
 
 
 
@@ -545,6 +614,114 @@ export class MapaComponent implements AfterViewInit {
 
       return vertices;
     }
+
+
+
+// Ubigeo
+
+const capaUbigeo = new FeatureLayer({
+  url: "https://geocatmin.ingemmet.gob.pe/arcgis/rest/services/SERV_CARTOGRAFIA_DEMARCACION_WGS84/MapServer/2", // 🔥 tu capa real
+  outFields: ["*"]
+});
+
+async function cargarDepartamentos() {
+
+  const query = capaUbigeo.createQuery();
+  query.where = "1=1";
+  query.outFields = ["NM_DEPA"];
+  query.returnDistinctValues = true;
+
+  const result = await capaUbigeo.queryFeatures(query);
+
+  const cmb = document.getElementById("cmbDepartamento") as HTMLSelectElement;
+
+  cmb.innerHTML = "<option value=''>Seleccione</option>";
+
+  result.features.forEach(f => {
+    const dep = f.attributes.NM_DEPA;
+
+    const opt = document.createElement("option");
+    opt.value = dep;
+    opt.text = dep;
+
+    cmb.appendChild(opt);
+  });
+}
+
+document.getElementById("cmbDepartamento")?.addEventListener("change", async (e: any) => {
+
+  const dep = e.target.value;
+
+  const query = capaUbigeo.createQuery();
+  query.where = `NM_DEPA = '${dep}'`;
+  query.outFields = ["NM_PROV"];
+  query.returnDistinctValues = true;
+
+  const result = await capaUbigeo.queryFeatures(query);
+
+  const cmbProv = document.getElementById("cmbProvincia") as HTMLSelectElement;
+
+  cmbProv.innerHTML = "<option value=''>Seleccione</option>";
+
+  result.features.forEach(f => {
+    const prov = f.attributes.NM_PROV;
+
+    const opt = document.createElement("option");
+    opt.value = prov;
+    opt.text = prov;
+
+    cmbProv.appendChild(opt);
+  });
+});
+
+
+document.getElementById("cmbProvincia")?.addEventListener("change", async (e: any) => {
+
+  const dep = (document.getElementById("cmbDepartamento") as HTMLSelectElement).value;
+  const prov = e.target.value;
+
+  const query = capaUbigeo.createQuery();
+  query.where = `NM_DEPA  = '${dep}' AND NM_PROV  = '${prov}'`;
+  query.outFields = ["NM_DIST "];
+  query.returnDistinctValues = true;
+
+  const result = await capaUbigeo.queryFeatures(query);
+
+  const cmbDist = document.getElementById("cmbDistrito") as HTMLSelectElement;
+
+  cmbDist.innerHTML = "<option value=''>Seleccione</option>";
+
+  result.features.forEach(f => {
+    const dist = f.attributes.NM_DIST;
+
+    const opt = document.createElement("option");
+    opt.value = dist;
+    opt.text = dist;
+
+    cmbDist.appendChild(opt);
+  });
+});
+
+document.getElementById("cmbDistrito")?.addEventListener("change", async (e: any) => {
+
+  const dep = (document.getElementById("cmbDepartamento") as HTMLSelectElement).value;
+  const prov = (document.getElementById("cmbProvincia") as HTMLSelectElement).value;
+  const dist = e.target.value;
+
+  const query = capaUbigeo.createQuery();
+  query.where = `NM_DEPA ='${dep}' AND NM_PROV ='${prov}' AND NM_DIST ='${dist}'`;
+  query.returnGeometry = true;
+
+  const result = await capaUbigeo.queryFeatures(query);
+
+  if (result.features.length > 0) {
+    view.goTo(result.features[0].geometry);
+  }
+
+  
+}
+
+});
 
 
   }
